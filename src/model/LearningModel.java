@@ -1,5 +1,6 @@
 package model;
 
+import features.Feature;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -9,7 +10,7 @@ import java.util.List;
 // application model
 public class LearningModel {
     private FeatureManager features = new FeatureManager();
-    private QuestionBank bank = new QuestionBank();
+    private QuestionBank bank = new QuestionBank(features);
     private Progress progress = new Progress();
     private UiLog log = new UiLog();
     private List<Runnable> listeners = new ArrayList<>();
@@ -36,6 +37,7 @@ public class LearningModel {
 
     public synchronized String[] getLogs() { return log.getLines(); }
     public synchronized List<UiLog.Item> getItems() { return log.getItems(); }
+    public synchronized List<UiLog.Item> getFeatureItems() { return log.getItems("features"); }
     public synchronized String getSubject() { return features.getSubject(); }
     public synchronized String getScreen() { return screen; }
     public synchronized String getDifficulty() { return difficulty; }
@@ -49,7 +51,11 @@ public class LearningModel {
         if (features.isOn("PREMIUM")) return premiumLives;
         return freeLives;
     }
-    private LocalDate today() { return LocalDate.now(clock); }
+    public int lessonCount() { return bank.size(); }
+    public synchronized Question getFlashCard() { return bank.get(getSubject(), "EASY"); }
+    public synchronized Feature activeFeature(String name) { return features.activeFeature(name); }
+
+    public LocalDate today() { return LocalDate.now(clock); }
 
     public synchronized int changeFeatures(FeatureCommand command) {
         String previous = features.getSubject();
@@ -59,9 +65,9 @@ public class LearningModel {
             screen = "HOME";
             question = null;
         }
-        if (screen.equals("STATS") && !features.isOn("STATS")) screen = "HOME";
-        if (screen.equals("FLASHCARDS") && !features.isOn("FLASH CARD")) screen = "HOME";
-        if (screen.equals("SETTINGS") && !features.isOn("SETTING")) screen = "HOME";
+        for (Feature feature : features.all()) {
+            if (screen.equals(feature.page()) && !features.isOn(feature.name())) screen = "HOME";
+        }
         message = "Features changed.";
         refresh();
         return 0;
@@ -69,11 +75,11 @@ public class LearningModel {
 
     public synchronized boolean open(String page) {
         page = page.toUpperCase();
-        if (!page.equals("HOME") && !page.equals("SHOP") && !page.equals("PROFILE")
-            && !page.equals("STATS") && !page.equals("FLASHCARDS") && !page.equals("SETTINGS")) return false;
-        if (page.equals("STATS") && !isOn("STATS")) return false;
-        if (page.equals("FLASHCARDS") && !isOn("FLASH CARD")) return false;
-        if (page.equals("SETTINGS") && !isOn("SETTING")) return false;
+        boolean available = page.equals("HOME") || page.equals("SHOP") || page.equals("PROFILE");
+        for (Feature feature : features.enabled()) {
+            if (page.equals(feature.page())) available = true;
+        }
+        if (!available) return false;
         screen = page;
         question = null;
         message = "";
@@ -119,6 +125,7 @@ public class LearningModel {
         }
         question = null;
         screen = "RESULT";
+        for (Feature feature : features.enabled()) feature.onAnswer(this, good);
         refresh();
         return good;
     }
@@ -161,19 +168,6 @@ public class LearningModel {
         header.add(item("text", "coins", "Coins: " + progress.getCoins(), "HEADER"));
         header.add(item("text", "lives", policy().displayLives(progress), "HEADER"));
 
-        // only show if feature enabled
-        if (features.isOn("PREMIUM")) {
-            header.add(item("text", "premium", "Premium", "HEADER"));
-        }
-
-        if (features.isOn("STREAKS")) {
-            header.add(item("text", "streak", "Streak: " + progress.getStreak(), "HEADER"));
-        }
-
-        if (features.isOn("DAILY GOAL")) {
-            header.add(item("text", "goal", "Daily goal: " + progress.getTodayDone(today()) + "/1", "HEADER"));
-        }
-
         log.update("header", header);
     }
 
@@ -184,17 +178,10 @@ public class LearningModel {
         nav.add(item("button", "shop", "Shop", "NAV"));
         nav.add(item("button", "profile", "Profile", "NAV"));
 
-        // again depending on enabled features
-        if (features.isOn("STATS")) {
-            nav.add(item("button", "stats", "Statistics", "NAV"));
-        }
-
-        if (features.isOn("FLASH CARD")) {
-            nav.add(item("button", "flashcards", "Flash cards", "NAV"));
-        }
-
-        if (features.isOn("SETTING")) {
-            nav.add(item("button", "settings", "Settings", "NAV"));
+        for (Feature feature : features.enabled()) {
+            if (feature.type() == Feature.Type.SUBJECT || feature.label() == null) continue;
+            String id = feature.page() == null ? "feature." + feature.name() : feature.page().toLowerCase();
+            nav.add(item("button", id, feature.label(), "NAV"));
         }
 
         log.update("nav", nav);
@@ -208,9 +195,14 @@ public class LearningModel {
             // home page
             main.add(item("title", "page", "Learning: " + features.getSubject(), "MAIN"));
 
-            main.add(item("button", "subject.english", "English", "MAIN"));
-            main.add(item("button", "subject.physics", "Physics", "MAIN"));
-            main.add(item("button", "subject.general", "General Knowledge", "MAIN"));
+            for (Feature feature : features.all()) {
+                if (feature.type() == Feature.Type.SUBJECT) {
+                    String id = feature.name().toLowerCase();
+                    if (id.equals("general knowledge")) id = "general";
+                    String label = feature.label() == null ? feature.name() : feature.label();
+                    main.add(item("button", "subject." + id, label, "MAIN"));
+                }
+            }
 
             String[] levels = {"EASY", "MEDIUM", "HARD"};
 
@@ -267,40 +259,8 @@ public class LearningModel {
             // profile page
             main.add(item("title", "page", "Profile", "MAIN"));
             main.add(item("text", "user", "Demo learner", "MAIN"));
-            main.add(item("text", "completed", "Completed: " + progress.getFinishedCount() + "/9", "MAIN"));
+            main.add(item("text", "completed", "Completed: " + progress.getFinishedCount() + "/" + lessonCount(), "MAIN"));
 
-            if (features.isOn("PROFILE SKIN")) {
-                main.add(item("text", "skin", "Premium skin enabled", "MAIN"));
-            }
-
-        } else if (screen.equals("STATS")) {
-
-            // stats page 
-            main.add(item("title", "page", "Statistics", "MAIN"));
-            main.add(item("text", "correct", "Correct: " + progress.getGoodAnswers(), "MAIN"));
-            main.add(item("text", "wrong", "Wrong: " + progress.getBadAnswers(), "MAIN"));
-            main.add(item("text", "completed", "Completed: " + progress.getFinishedCount() + "/9", "MAIN"));
-
-        } else if (screen.equals("FLASHCARDS")) {
-            // flash card page
-            Question q = bank.get(features.getSubject(), "EASY");
-
-            main.add(item("title", "page", "Flash card: " + features.getSubject(), "MAIN"));
-            main.add(item("text", "flash.question", q.getText(), "MAIN"));
-            main.add(item("text", "flash.answer", q.getCorrectAnswer(), "MAIN"));
-
-        } else if (screen.equals("SETTINGS")) {
-
-            // settings
-            main.add(item("title", "page", "Settings", "MAIN"));
-
-            String theme = "Light";
-
-            if (features.isOn("THEME")) {
-                theme = "Dark";
-            }
-
-            main.add(item("text", "theme", "Theme: " + theme, "MAIN"));
         }
 
         // display a message if there is one for example after finishing a lesson or buying something
@@ -318,6 +278,9 @@ public class LearningModel {
         updateHeader();
         updateNavigation();
         updateMain();
+        List<UiLog.Item> extra = new ArrayList<>();
+        for (Feature feature : features.enabled()) feature.addItems(this, extra);
+        log.update("features", extra);
 
         // notify the listeners so they can update
         for (Runnable r : listeners) {

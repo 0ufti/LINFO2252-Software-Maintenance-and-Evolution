@@ -8,6 +8,10 @@ import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JOptionPane;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import features.Feature;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
@@ -16,7 +20,7 @@ import model.LearningModel;
 import model.UiLog;
 
 // for now we can only switch pages
-public class BasicView {
+public class BasicView implements Feature.View {
     private Controller controller;
     private LearningModel model;
     private JFrame frame;
@@ -38,7 +42,7 @@ public class BasicView {
         frame.setLayout(new BorderLayout());
 
         // buttons for changing pages
-        menu = new JPanel();
+        menu = new JPanel(new GridLayout(0, 3));
         frame.add(menu, BorderLayout.NORTH);
 
         JPanel center = new JPanel(new GridLayout(2, 1));
@@ -78,6 +82,23 @@ public class BasicView {
 
         menu.revalidate();
         menu.repaint();
+    }
+
+    @Override
+    public String askText(String title, String prompt) {
+        JTextArea input = new JTextArea(5, 30);
+        input.setLineWrap(true);
+        input.setWrapStyleWord(true);
+        Object[] form = {prompt, new JScrollPane(input)};
+        Object[] buttons = {"Submit", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(frame, form, title,
+            JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[0]);
+        return choice == 0 ? input.getText() : null;
+    }
+
+    @Override
+    public void showMessage(String message) {
+        JOptionPane.showMessageDialog(frame, message);
     }
 
     public boolean isOpen() {

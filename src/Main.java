@@ -152,9 +152,9 @@ public class Main {
         Progress p = m.getProgress();
         System.out.println("-----------------------------");
         System.out.println(m.getSubject() + " | " + m.getLivesText() + " | Coins: " + p.getCoins());
-        if (m.isOn("PREMIUM")) System.out.println("[Premium]");
-        if (m.isOn("STREAKS")) System.out.println("Streak: " + p.getStreak());
-        if (m.isOn("DAILY GOAL")) System.out.println("Daily goal: " + p.getTodayDone(java.time.LocalDate.now()) + "/1");
+        for (var item : m.getFeatureItems()) {
+            if (item.place.equals("HEADER")) System.out.println(item.text);
+        }
         String screen = c.getScreen();
         if (screen.equals("HOME")) {
             System.out.println("Choose: easy, medium, hard");
@@ -166,16 +166,10 @@ public class Main {
         } else if (screen.equals("SHOP")) {
             System.out.println("Shop: stats ("+Config.STATS_PRICE+"), premium ("+Config.PREMIUM_PRICE+"), refill ("+Config.REFILL_PRICE+") coins");
         } else if (screen.equals("PROFILE")) {
-            System.out.println("Profile: Demo learner | completed " + p.getFinishedCount() + "/9");
-            if (m.isOn("PROFILE SKIN")) System.out.println("Premium skin");
-        } else if (screen.equals("STATS")) {
-            System.out.println("Correct: " + p.getGoodAnswers() + " | Wrong: " + p.getBadAnswers()
-                + " | Completed: " + p.getFinishedCount() + "/9");
-        } else if (screen.equals("FLASHCARDS")) {
-            System.out.println("Flash card: " + m.getSubject());
-            for (String s : c.getStateAsLog()) if (s.contains("flash.")) System.out.println(s.split("\\|", 4)[2]);
-        } else if (screen.equals("SETTINGS")) {
-            System.out.println("Theme: " + (m.isOn("THEME") ? "dark" : "light"));
+            System.out.println("Profile: Demo learner | completed " + p.getFinishedCount() + "/" + m.lessonCount());
+        }
+        for (var item : m.getFeatureItems()) {
+            if (item.place.equals("MAIN")) System.out.println(item.text);
         }
         if (!c.getMessage().isEmpty()) System.out.println(c.getMessage());
     }

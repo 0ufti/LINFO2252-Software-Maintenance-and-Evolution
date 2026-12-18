@@ -37,6 +37,10 @@ public class UiLog {
         return list;
     }
 
+    public List<Item> getItems(String part) {
+        return new ArrayList<>(parts.getOrDefault(part, Map.of()).values());
+    }
+
     public String[] getLines() {
         List<String> result = new ArrayList<>();
         for (Item item : getItems()) result.add(item.toString());

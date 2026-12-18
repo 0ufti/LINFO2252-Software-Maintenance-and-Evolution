@@ -1,99 +1,154 @@
 package model;
 
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
+import features.Feature;
+import features.Pending;
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
 
 public class FeatureManager {
-    private static final Set<String> SUBJECTS = Set.of("ENGLISH", "PHYSICS", "GENERAL KNOWLEDGE");
-    private static final Set<String> OPTIONAL = Set.of(
-        "PREMIUM", "STATS", "PROFILE SKIN", "FLASH CARD", "STREAKS",
-        "DAILY GOAL", "SETTING", "GRAFICS", "THEME"
-    );
-    // not everything is implemented yet
-    private static final Set<String> MODEL_NAMES = new HashSet<>(Arrays.asList(
-        "SMART LEARNING SYSTEM", "PROFILE", "PROFILE INFO", "USER NAME", "STATS",
-        "PROFILE SKIN", "CONTENT", "LEVELS", "DIFFICULTIES", "EASY", "MEDIUM",
-        "HARD", "SUBJECT / THEME", "RULES", "STREAKS", "LEADERBROAD", "BY COUNTRY",
-        "FOR THE WORLD", "LEARNING SUBJECT", "ENGLISH", "GENERAL KNOWLEDGE", "PHYSICS",
-        "PASS", "FREE TO PLAY", "LIMITED LIVE", "ECONOMY", "INGAME CURRENCY",
-        "SHOP", "DAILY GOAL", "PREMIUM", "INFINITE LIVE", "FLASH CARD", "SETTING",
-        "SOUND", "VOLUME", "SOUND OUTPUT", "GRAFICS", "THEME", "RESOLUTION"
-    ));
-
+    private final Map<String, Feature> registry = new LinkedHashMap<>();
     private Set<String> active = new HashSet<>();
-    private String subject = "ENGLISH";
+    private String subject;
 
-    public String getSubject() { return subject; }
-
-    public boolean isOn(String name) {
-        name = name.toUpperCase();
-        if (SUBJECTS.contains(name)) return subject.equals(name);
-        return active.contains(name);
+    public FeatureManager() {
+        try (var files = Files.list(Path.of(Feature.class.getResource("/features").toURI()))) {
+            for (Path file : files.sorted().toList()) {
+                String filename = file.getFileName().toString();
+                if (!filename.endsWith(".class") || filename.contains("$")) continue;
+                Class<?> type = Class.forName("features." + filename.substring(0, filename.length() - 6));
+                if (!Feature.class.isAssignableFrom(type) || type.isInterface() || type.isEnum()) continue;
+                Feature feature = (Feature) type.getConstructor().newInstance();
+                String key = feature.name().trim().toUpperCase(Locale.ROOT);
+                if (key.isEmpty() || !key.equalsIgnoreCase(feature.name())
+                    || registry.putIfAbsent(key, feature) != null) {
+                    throw new IllegalArgumentException("invalid or duplicate feature: " + key);
+                }
+                if (feature.initialSubject()) {
+                    if (subject != null || feature.type() != Feature.Type.SUBJECT)
+                        throw new IllegalStateException("default subject is invalid");
+                    subject = key;
+                }
+            }
+        } catch (IOException | URISyntaxException | ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot load features", e);
+        }
+        for (Pending entry : Pending.values()) registry.putIfAbsent(entry.toString(), entry);
+        if (subject == null) throw new IllegalStateException("Missing default subject");
+        active.add(subject);
+        registry.get(subject).onActivate();
     }
 
-    // returns : 0 success - 1 unknown - 2 not implemented - 3 bad combination - 4 locked
+    public String getSubject() { return subject; }
+    public boolean isOn(String name) { return active.contains(name.toUpperCase(Locale.ROOT)); }
+    public Collection<Feature> all() { return Collections.unmodifiableCollection(registry.values()); }
+    public List<Feature> enabled() {
+        return registry.entrySet().stream().filter(e -> active.contains(e.getKey()))
+            .map(Map.Entry::getValue).toList();
+    }
+
+    public Feature activeFeature(String name) {
+        return isOn(name) ? registry.get(name.toUpperCase(Locale.ROOT)) : null;
+    }
+
+    private int read(String[] names, Set<String> result, Set<String> opposite) {
+        for (String value : names) {
+            if (value == null || value.isBlank()) return 3;
+            String name = value.trim().toUpperCase(Locale.ROOT);
+            Feature feature = registry.get(name);
+            if (feature == null) return 1;
+            if (feature.type() == Feature.Type.UNIMPLEMENTED) return 2;
+            if (!result.add(name) || opposite.contains(name)) return 3;
+        }
+        return 0;
+    }
+
+    // 0 success, 1 unknown, 2 not implemented, 3 conflict, 4 locked
     public int change(String[] off, String[] on, boolean statsBought) {
         if (off == null || on == null) return 3;
-        Set<String> disable = new HashSet<>();
-        Set<String> enable = new HashSet<>();
-        
-        
-        for (String s : off) {
-            if (s == null || s.trim().isEmpty()) return 3;
-            String name = s.trim().toUpperCase();
-            if (!MODEL_NAMES.contains(name)) return 1;
-            if (!OPTIONAL.contains(name) && !SUBJECTS.contains(name)) return 2;
-            if (!disable.add(name)) return 3;
+        Set<String> disable = new HashSet<>(), enable = new HashSet<>();
+        int code = read(off, disable, Set.of());
+        if (code != 0) return code;
+        code = read(on, enable, disable);
+        if (code != 0) return code;
+
+        String nextSubject = null;
+        for (String name : enable) {
+            if (registry.get(name).type() == Feature.Type.SUBJECT) {
+                if (nextSubject != null) return 3;
+                nextSubject = name;
+            }
+        }
+        if (nextSubject == null) nextSubject = subject;
+        if (disable.contains(nextSubject)) return 3;
+
+        Set<String> next = new HashSet<>(active);
+        next.remove(subject);
+        next.add(nextSubject);
+        next.removeAll(disable);
+        next.addAll(enable);
+
+        for (String name : enable) {
+            if (!registry.get(name).unlocked(Collections.unmodifiableSet(next), statsBought)) return 4;
         }
 
-        for (String s : on) {
-            if (s == null || s.trim().isEmpty()) return 3;
-            String name = s.trim().toUpperCase();
-            if (!MODEL_NAMES.contains(name)) return 1;
-            if (!OPTIONAL.contains(name) && !SUBJECTS.contains(name)) return 2;
-            if (!enable.add(name) || disable.contains(name)) return 3;
+        // disable children of a disabled parent
+        for (String name : new HashSet<>(next)) {
+            String parent = registry.get(name).parent();
+            Set<String> seen = new HashSet<>();
+            while (parent != null) {
+                if (!seen.add(parent) || !optional(parent)) return 3;
+                if (disable.contains(parent)) {
+                    if (enable.contains(name)) return 3;
+                    next.remove(name);
+                    break;
+                }
+                parent = registry.get(parent).parent();
+            }
         }
 
-        // checks everything is ok then apply it all at once
-        Set<String> newActive = new HashSet<>(active);
-        String newSubject = subject;
-        int subjectCount = 0;
-        for (String s : enable) {
-            if (SUBJECTS.contains(s)) {
-                newSubject = s;
-                subjectCount++;
-            } else newActive.add(s);
-        }
-        
-        // checks the rules
-        if (subjectCount > 1 || disable.contains(newSubject)) return 3;
-
-        for (String s : disable) if (OPTIONAL.contains(s)) newActive.remove(s);
-
-        if (!newActive.contains("PREMIUM") && enable.contains("PROFILE SKIN")) return 4;
-        if (!newActive.contains("PREMIUM") && enable.contains("FLASH CARD")) return 4;
-        if (!newActive.contains("PREMIUM") && enable.contains("STATS") && !statsBought) return 4;
-        if (newActive.contains("PREMIUM")) {
-            if (disable.contains("STATS") || disable.contains("PROFILE SKIN")) return 3;
-            newActive.add("STATS");
-            newActive.add("PROFILE SKIN");
-        } else {
-            newActive.remove("PROFILE SKIN");
-            newActive.remove("FLASH CARD");
-            if (!statsBought) newActive.remove("STATS");
+        // automatic activations from parents
+        Queue<String> pending = new ArrayDeque<>(next);
+        while (!pending.isEmpty()) {
+            Feature feature = registry.get(pending.remove());
+            Set<String> required = new HashSet<>(feature.includes());
+            if (feature.parent() != null) required.add(feature.parent());
+            for (String name : required) {
+                if (disable.contains(name) || !optional(name)) return 3;
+                if (next.add(name)) pending.add(name);
+            }
         }
 
-        if (disable.contains("SETTING") && (enable.contains("GRAFICS") || enable.contains("THEME"))) return 3;
-        if (disable.contains("GRAFICS") && enable.contains("THEME")) return 3;
-        if (disable.contains("SETTING")) { newActive.remove("GRAFICS"); newActive.remove("THEME"); }
-        if (disable.contains("GRAFICS")) newActive.remove("THEME");
-        if (newActive.contains("THEME")) newActive.add("GRAFICS");
-        if (newActive.contains("GRAFICS")) newActive.add("SETTING");
+        // lost access (premium -> free)
+        boolean changed;
+        do {
+            changed = false;
+            for (String name : new HashSet<>(next)) {
+                Feature feature = registry.get(name);
+                if (!feature.unlocked(Collections.unmodifiableSet(next), statsBought)
+                    || (feature.parent() != null && !next.contains(feature.parent()))) {
+                    if (enable.contains(name) || name.equals(nextSubject)) return 4;
+                    next.remove(name);
+                    changed = true;
+                }
+            }
+        } while (changed);
+        for (String name : next) {
+            if (!next.containsAll(registry.get(name).includes())) return 4;
+        }
 
-        // apply
-        active = newActive;
-        subject = newSubject;
+        Set<String> previous = active;
+        active = next;
+        subject = nextSubject;
+        for (String name : previous) if (!active.contains(name)) registry.get(name).onDeactivate();
+        for (String name : active) if (!previous.contains(name)) registry.get(name).onActivate();
         return 0;
+    }
+
+    private boolean optional(String name) {
+        Feature feature = registry.get(name);
+        return feature != null && feature.type() == Feature.Type.OPTIONAL;
     }
 }

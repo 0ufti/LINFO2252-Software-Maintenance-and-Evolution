@@ -3,6 +3,7 @@ package controller;
 import java.awt.GraphicsEnvironment;
 import javax.swing.SwingUtilities;
 
+import features.Feature;
 import model.LearningModel;
 import model.FeatureCommand;
 import model.Question;
@@ -80,9 +81,9 @@ public class Controller implements ControllerInterface {
 
     // UI links
     public void buttonClicked(String id) {
-        if (id.equals("home") || id.equals("shop") || id.equals("profile") ||
-            id.equals("stats") || id.equals("flashcards") || id.equals("settings")) {
-            open(id);
+        if (id.startsWith("feature.")) {
+            Feature feature = model.activeFeature(id.substring("feature.".length()));
+            if (feature != null && view != null) feature.onClick(model, view);
         } else if (id.startsWith("subject.")) {
             String name = id.substring(8);
             if (name.equals("general")) name = "GENERAL KNOWLEDGE";
@@ -95,6 +96,8 @@ public class Controller implements ControllerInterface {
             buy(id.substring(4));
         } else if (id.equals("retry")) {
             startLesson(model.getDifficulty());
+        } else {
+            open(id);
         }
     }
 }
